@@ -1,0 +1,61 @@
+# Tokocrypto Trading Bot - Hybrid Smart v3 Configuration
+# =====================================================
+
+api:
+  # Keys can be overridden via env vars TOKO_API_KEY / TOKO_API_SECRET
+  key: "YOUR_TOKO_API_KEY"
+  secret: "YOUR_TOKO_API_SECRET"
+  base_url: "https://www.tokocrypto.site"
+
+trading:
+  watchlist:
+    - "DOGEUSDT"
+    - "XLMUSDT"
+    - "AVAXUSDT"
+    - "ENAUSDT"
+    - "BTCUSDT"
+    - "XRPUSDT"
+    - "SOLUSDT"
+  trade_size: 3.50  # V3: 10.5% equity (turun dari $7)
+  max_positions: 2  # V3: turun dari 3
+  min_profit_pct: 2.0
+  stop_loss_pct: 8.0  # V3: turun dari 15%
+  circuit_breaker_pct: 8.0
+
+strategy:
+  name: "hybrid_smart_v3"
+  interval_seconds: 60
+  v2_params:
+    main_tf: "4h"
+    higher_tf: "1d"
+    adx_period: 14
+    ema_fast: 50
+    ema_slow: 200
+    rsi_period: 14
+    atr_period: 14
+    vol_ma_period: 20
+    vol_multiplier: 1.0
+    risk_percent: 1.0
+    aggressive_mode: false
+    allow_bear_long: false
+    time_utc_offset: 8  # WITA
+    # V3 Exit params
+    tp1_pct: 0.02       # +2% (naik dari 1%)
+    tp2_pct: 0.04       # +4% (naik dari 2%)
+    trailing_trigger: 0.01   # +1% (naik dari 0.5%)
+    trailing_sl_dist: 0.01   # -1% dari highest (naik dari 0.75%)
+    # V3 Filters
+    btc_1h_threshold: -2.0    # Correlation filter 1H
+    btc_5m_threshold: -1.0    # Correlation filter 5M
+    max_spread_entry: 0.5     # Max spread untuk entry (%)
+    # V3 Execution
+    slippage_tolerance_tp: 0.02   # 2% untuk TP exits
+    slippage_tolerance_sl: 999    # unlimited untuk SL
+    retry_count: 3
+    retry_delay: 1.0
+
+risk:
+  max_daily_loss_pct: 5.0
+  max_30d_drawdown_pct: 10.0
+  max_exposure_pct: 40.0  # V3: turun dari 70%
+  loss_cooldown_minutes: 30

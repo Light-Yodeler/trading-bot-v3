@@ -1,0 +1,52 @@
+# Trading Bot Hybrid Smart V3
+
+# API keys & credentials
+config.yaml
+*.key
+*.pem
+.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+
+# Virtual environment
+venv/
+.venv/
+
+# Bot runtime data
+position_state.json
+pending_notifications.json
+daily_tracker.json
+peak_equity.json
+bot_state.json
+
+# Logs & data
+logs/*.log
+logs/*.json
+logs/.last_*
+
+# Shell scripts
+run_realtime.sh
+notify_check.sh
+
+# Temp / junk
+a.txt
+OVERVIEW_BOT_HYBRID_SMART_V2.txt
+README_OVERVIEW.txt
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temp
+/tmp/

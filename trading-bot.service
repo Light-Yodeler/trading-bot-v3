@@ -1,0 +1,22 @@
+[Unit]
+Description=Hybrid Smart V3 Trading Bot
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/trading-bot
+ExecStart=/usr/bin/python3 -u bot.py config.yaml
+Restart=always
+RestartSec=10
+StartLimitInterval=60
+StartLimitBurst=5
+
+StandardOutput=append:/home/ubuntu/trading-bot/logs/live_trading.log
+StandardError=append:/home/ubuntu/trading-bot/logs/live_trading.log
+
+MemoryMax=512M
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target
