@@ -8,6 +8,7 @@ from toko_api import TokocryptoClient, TokoAPIError
 from risk_manager import RiskManager
 from strategies import HybridSmartStrategyV2
 from notifications import notify
+from trade_logger import log_entry, log_exit, cycle_flush
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(name)s] %(levelname)s: %(message)s', handlers=[logging.StreamHandler(sys.stdout)])
 logger = logging.getLogger("bot")
@@ -203,6 +204,21 @@ class TradingBot:
             logger.warning(f"🛑 FROZEN: spread anomaly — {freeze_remaining:.0f}s remaining")
             exposure_blocked = True
 
+        # === SMART BUY RANKING: collect all candidates, pick the BEST ===
+        buy_candidates = []  # [(symbol, amount, meta_dict)]
+        
+        # Determine BTC regime once per cycle
+        btc_regime = "UNKNOWN"
+        try:
+            btc_candles = self._fetch_candles("BTC/USDT")
+            if btc_candles:
+                btc_closes = [x[4] for x in btc_candles]
+                btc_ema50 = self.strategy._calc_ema(btc_closes, 50)
+                btc_ema200 = self.strategy._calc_ema(btc_closes, 200)
+                btc_regime = "BULL" if btc_ema50 > btc_ema200 else "BEAR"
+        except:
+            pass
+        
         for symbol in self.watchlist:
             try:
                 ccxt_symbol = self.client._to_ccxt_symbol(symbol)
@@ -211,19 +227,26 @@ class TradingBot:
                     continue
                 
                 self.strategy.exposure_blocked = exposure_blocked
-                signal_result, amount, exit_reason = self.strategy.analyze(symbol, candles)
+                signal_result, amount, meta = self.strategy.analyze(symbol, candles)
                 
                 # V3: Spread monitor for active positions
                 if symbol in self.strategy.positions:
                     self._monitor_spread(symbol)
                 
-                if signal_result == "BUY" and not exposure_blocked:
-                    self._execute_buy(symbol, amount)
-                elif signal_result == "BUY" and exposure_blocked:
-                    logger.info(f"BUY signal {symbol} but blocked")
+                if signal_result == "BUY":
+                    meta["btc_regime"] = btc_regime
+                    buy_candidates.append((symbol, amount, meta))
                 elif signal_result == "SELL":
+                    exit_reason = meta  # for SELL, meta is the reason string (e.g. "HARD SL")
                     # Execute exit and get slippage
                     result = self._execute_exit_safe(symbol, amount, reason=exit_reason)
+                    # Log exit to trade logger
+                    if result and "fill_price" in result:
+                        pos = self.strategy.positions.get(symbol)
+                        if pos:
+                            pnl_pct = (result["fill_price"] - pos.entry_price) / pos.entry_price * 100
+                            pnl = (result["fill_price"] - pos.entry_price) * pos.quantity
+                            log_exit(symbol, result["fill_price"], exit_reason, pnl_pct, pnl)
                     # Notification with slippage
                     if result and "slippage_pct" in result:
                         slp = result["slippage_pct"]
@@ -233,8 +256,23 @@ class TradingBot:
                         notify("EXIT", f"{'🛑' if 'HARD' in exit_reason else '🔴' if 'TRAIL' in exit_reason else '🎯'} {exit_reason} {symbol} | Executed OK")
             except Exception as e:
                 logger.error(f"Error processing {symbol}: {e}")
+        
+        # Execute the BEST buy candidate (highest score)
+        if buy_candidates and not exposure_blocked:
+            buy_candidates.sort(key=lambda x: x[2].get("score", 0), reverse=True)  # sort by score desc
+            best = buy_candidates[0]
+            symbol, amount, meta = best
+            score = meta.get("score", 0)
+            logger.info(f"🏆 BEST BUY: {symbol} (score {score}) — selected from {len(buy_candidates)} candidate(s)")
+            self._execute_buy(symbol, amount, meta=meta)
+        elif buy_candidates and exposure_blocked:
+            for sym, amt, meta in buy_candidates:
+                logger.info(f"BUY signal {sym} (score {meta.get('score',0)}) but blocked")
+        
+        # Flush trade log buffer to disk (non-blocking, once per cycle)
+        cycle_flush()
 
-    def _execute_buy(self, symbol, amount):
+    def _execute_buy(self, symbol, amount, meta=None):
         if amount < 5.0: return
         
         try:
@@ -284,6 +322,19 @@ class TradingBot:
             
             self.strategy.add_position(symbol, actual_balance, actual_price)
             logger.info(f"Position recorded {symbol}: {actual_balance} @ {actual_price}")
+            
+            # Log to trade logger
+            if meta:
+                log_entry(
+                    symbol=symbol,
+                    entry_price=actual_price,
+                    amount=amount,
+                    score=meta.get("score", 0),
+                    signals=meta.get("signals", []),
+                    atr=meta.get("atr", 0),
+                    btc_regime=meta.get("btc_regime", "UNKNOWN"),
+                    adx=meta.get("adx", 0),
+                )
         except Exception as e:
             logger.error(f"BUY Failed {symbol}: {e}")
             notify("ERROR", f"❌ BUY Failed {symbol}: {e}")
@@ -293,6 +344,20 @@ class TradingBot:
         MAX_RETRIES = self.config["strategy"]["v2_params"].get("retry_count", 3)
         RETRY_DELAY = self.config["strategy"]["v2_params"].get("retry_delay", 1.0)
         is_critical = "HARD SL" in reason or "TRAILING STOP" in reason
+        
+        # 🔴 Pre-check: position value must be >= 5 USDT (Tokocrypto min notional)
+        try:
+            current_price = self.client.get_market_price(symbol)
+            pos_value = amount * current_price
+            MIN_NOTIONAL = 5.0
+            if pos_value < MIN_NOTIONAL:
+                msg = f"POSITION TOO SMALL {symbol}: {amount:.6f} × ${current_price:.4f} = ${pos_value:.2f} < ${MIN_NOTIONAL} (min notional). Bot can't sell via API!"
+                logger.critical(msg)
+                notify("ERROR", f"🚨 {msg} — Manual action required!")
+                # Try anyway — exchange might accept it on some pairs
+                logger.warning("Attempting sell despite min notional — may fail.")
+        except Exception as e:
+            logger.warning(f"Could not check position value for {symbol}: {e}")
         
         for attempt in range(MAX_RETRIES):
             try:
@@ -350,6 +415,7 @@ class TradingBot:
                 }
             except Exception as e:
                 logger.error(f"Exit attempt {attempt+1} FAILED {symbol}: {e}")
+                notify("ERROR", f"❌ EXIT FAILED {symbol} (attempt {attempt+1}/{MAX_RETRIES}): {e}")
                 if attempt < MAX_RETRIES - 1:
                     time.sleep(RETRY_DELAY if not is_critical else 0.5)
                 else:

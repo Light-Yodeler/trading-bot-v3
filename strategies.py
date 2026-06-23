@@ -207,7 +207,7 @@ class HybridSmartStrategyV2:
         
         sl_price = current_price * (1 - self.config["trading"].get("stop_loss_pct", 8.0) / 100)
         logger.info(f"BUY Signal {symbol}: Price {current_price:.4f}, SL {sl_price:.4f}, ADX {adx:.1f}, RSI {rsi:.1f}, Score {score}/6 [{','.join(score_details)}]")
-        return "BUY", risk_amt, ""
+        return "BUY", risk_amt, {"score": score, "signals": score_details, "adx": float(adx), "atr": float(atr), "rsi": float(rsi)}
 
     def _check_bull_divergence(self, closes, highs, lows):
         """Check for bullish divergence: price lower low, RSI higher low."""
