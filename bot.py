@@ -27,6 +27,63 @@ class TradingBot:
         self.spread_history = []  # [(timestamp, symbol, spread_pct)]
         self.spread_anomaly_freeze_until = 0
 
+    def verify_system_accountability(self):
+        """V3: Self-audit diagnostic — prints config & infrastructure health at startup."""
+        import os, json
+        log = logger.info
+        log("=== SERTIFIKAT AKUNTABILITAS V3 ===")
+
+        # 1. Verifikasi Parameter Risiko
+        trade_size = self.config.get("trading", {}).get("trade_size", "MISSING")
+        max_dd = self.config.get("risk", {}).get("max_30d_drawdown_pct", "MISSING")
+        log(f"[RISK] Base Trade Size  : {trade_size} USDT")
+        log(f"[RISK] Stop Loss Pct    : {self.config.get('trading', {}).get('stop_loss_pct', 'MISSING')}%")
+        log(f"[RISK] Max Positions    : {self.config.get('trading', {}).get('max_positions', 'MISSING')}")
+        log(f"[RISK] Max 30D Drawdown  : {max_dd}%")
+        log(f"[RISK] Max Exposure     : {self.config.get('risk', {}).get('max_exposure_pct', 'MISSING')}%")
+
+        # 2. Verifikasi Infrastruktur Berkas
+        files_to_check = ["position_state.json", "daily_tracker.json", "peak_equity.json"]
+        for f in files_to_check:
+            exists = os.path.exists(f)
+            writable = os.access(f, os.W_OK) if exists else False
+            if exists and writable:
+                log(f"[I/O] Akses Tulis {f} : OK")
+            elif exists and not writable:
+                log(f"[I/O] Akses Tulis {f} : LOCKED (read-only)")
+            else:
+                log(f"[I/O] Akses Tulis {f} : MISSING (akan dibuat saat dibutuhkan)")
+
+        # 3. Verifikasi Sinkronisasi Bursa
+        try:
+            server_time = self.client.exchange.fetch_time()
+            offset = abs(server_time / 1000 - time.time())
+            log(f"[SYNC] API Bursa merespons. Waktu server offset: {offset:.1f}s")
+        except Exception as e:
+            log(f"[SYNC] API GAGAL: {e}")
+
+        # 4. Verifikasi Filter Kritis
+        v2 = self.config.get("strategy", {}).get("v2_params", {})
+        allow_bear = v2.get("allow_bear_long", "MISSING")
+        slp_tp = v2.get("slippage_tolerance_tp", "MISSING")
+        slp_sl = v2.get("slippage_tolerance_sl", "MISSING")
+        log(f"[FILTER] Bear Long Allowed    : {allow_bear}")
+        log(f"[FILTER] Slippage TP Tolerance : {slp_tp}")
+        log(f"[FILTER] Slippage SL Tolerance : {slp_sl}")
+        log(f"[FILTER] btc_1h_threshold     : {v2.get('btc_1h_threshold', 'MISSING')}%")
+        log(f"[FILTER] btc_5m_threshold     : {v2.get('btc_5m_threshold', 'MISSING')}%")
+
+        # 5. Verifikasi Posisi Aktif (dari exchange)
+        pos_count = len(self.strategy.positions)
+        log(f"[POSISI] Tracked: {pos_count}")
+        for sym, p in self.strategy.positions.items():
+            log(f"[POSISI]   {sym}: {p.quantity:.6f} @ ${p.entry_price:.4f}")
+
+        # 6. Verifikasi Watchlist
+        log(f"[WATCHLIST] {len(self.watchlist)} pair: {', '.join(self.watchlist)}")
+
+        log("===================================")
+
     def run(self):
         logger.info("Bot starting with Hybrid Smart V3")
         def _shutdown(signum, frame):
@@ -36,6 +93,9 @@ class TradingBot:
             sys.exit(0)
         signal.signal(signal.SIGTERM, _shutdown)
         signal.signal(signal.SIGINT, _shutdown)
+
+        # Cetak Sertifikat Akuntabilitas sebelum siklus dimulai
+        self.verify_system_accountability()
         
         while True:
             self.run_cycle()

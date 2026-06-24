@@ -50,36 +50,40 @@ class HybridSmartStrategyV2:
                     
                 qty = float(amount)
                 try:
-                    _test_price = self.client.get_market_price(symbol)
-                    if qty * _test_price < 5.0:
-                        logger.info(f"Skipping below-min position {symbol}: {qty} coins × {_test_price:.4f} = ${qty * _test_price:.2f} < $5 min order")
-                        continue
-                except:
-                    pass
-                if qty < 0.01:
-                    logger.info(f"Skipping dust position {symbol}: {qty} coins (below minimum 0.01)")
-                    continue
-                try:
                     current_price = self.client.get_market_price(symbol)
-                    
-                    if symbol in saved:
-                        entry_price = saved[symbol]["entry_price"]
-                        highest = saved[symbol].get("highest_price", current_price)
-                        trailing = saved[symbol].get("trailing_active", False)
-                    else:
-                        entry_price = current_price
-                        highest = current_price
-                        trailing = False
-                        logger.warning(f"Position {symbol} has no saved state. Using current price as entry.")
-                    
-                    pos[symbol] = Position(
-                        symbol=symbol, quantity=qty,
-                        entry_price=entry_price, entry_time=time.time(),
-                        highest_price=max(highest, current_price),
-                        trailing_active=trailing
-                    )
-                except Exception as e:
-                    logger.error(f"Failed to load position {symbol}: {e}")
+                    notional_value = qty * current_price
+                except:
+                    current_price = 0
+                    notional_value = 0
+
+                # RECOVERY TRACKING: threshold $1.00 (dust), BUKAN $5.00 (entry minimum).
+                # Posisi existing harus dilacak meskipun nilainya di bawah min order.
+                # Jika di bawah $1, anggap dust dan skip.
+                if notional_value < 1.0:
+                    logger.info(f"[SKIP] Mengabaikan {symbol} karena nilai ${notional_value:.2f} terlalu kecil (dust)")
+                    continue
+                if qty < 0.01:
+                    logger.info(f"[SKIP] Mengabaikan {symbol}: kuantitas {qty} coin terlalu kecil (dust)")
+                    continue
+
+                # current_price sudah didapat di atas, gunakan langsung
+                if symbol in saved:
+                    entry_price = saved[symbol]["entry_price"]
+                    highest = saved[symbol].get("highest_price", current_price)
+                    trailing = saved[symbol].get("trailing_active", False)
+                else:
+                    entry_price = current_price
+                    highest = current_price
+                    trailing = False
+                    logger.warning(f"Position {symbol} has no saved state. Using current price as entry.")
+
+                logger.info(f"[RECOVERY] Berhasil melacak kembali {symbol}: {qty:.6f} coins × ${current_price:.4f} = ${notional_value:.2f}")
+                pos[symbol] = Position(
+                    symbol=symbol, quantity=qty,
+                    entry_price=entry_price, entry_time=time.time(),
+                    highest_price=max(highest, current_price),
+                    trailing_active=trailing
+                )
         except Exception as e:
             logger.error(f"Failed to load positions: {e}")
         return pos
